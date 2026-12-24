@@ -50,7 +50,7 @@ jobs:
           if ($cmakeFile) {
             Write-Host "Building CMake project at $($cmakeFile.DirectoryName)"
             $buildDir = Join-Path $env:GITHUB_WORKSPACE 'build'
-            $configureArgs = @('-S', $cmakeFile.DirectoryName, '-B', $buildDir, '-A', 'x64')
+            $configureArgs = @('-S', $cmakeFile.DirectoryName, '-B', $buildDir, '-A', 'x64', '-DCMAKE_CXX_FLAGS=/DNOMINMAX /DWIN32_LEAN_AND_MEAN', '-DCMAKE_C_FLAGS=/DNOMINMAX /DWIN32_LEAN_AND_MEAN')
             $vcpkgManifest = Get-ChildItem $cmakeFile.DirectoryName -Recurse -File -Filter 'vcpkg.json' |
               Select-Object -First 1
             if ($vcpkgManifest -and $env:VCPKG_INSTALLATION_ROOT) {
