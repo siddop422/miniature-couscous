@@ -118,3 +118,5 @@ jobs:
             --repo "${{ github.repository }}" `
             --title "Vice Grid - Windows Build ${{ github.run_number }}" `
             --notes "Automated Windows x64 build from commit ${{ github.sha }}. Download the EXE directly or use the portable ZIP if runtime files are needed."
+
+# Build workflow trigger refresh
