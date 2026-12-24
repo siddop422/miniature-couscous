@@ -49,6 +49,10 @@ jobs:
 
           if ($cmakeFile) {
             Write-Host "Building CMake project at $($cmakeFile.DirectoryName)"
+            $cmakeText = Get-Content -LiteralPath $cmakeFile.FullName -Raw
+            if ($cmakeText -notmatch 'gl_loader\.cpp') {
+              Add-Content -LiteralPath $cmakeFile.FullName -Value 'target_sources(vice_grid_3d PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src/gl_loader.cpp")'
+            }
             $buildDir = Join-Path $env:GITHUB_WORKSPACE 'build'
             $configureArgs = @('-S', $cmakeFile.DirectoryName, '-B', $buildDir, '-A', 'x64', '-DCMAKE_CXX_FLAGS=/DNOMINMAX /DWIN32_LEAN_AND_MEAN', '-DCMAKE_C_FLAGS=/DNOMINMAX /DWIN32_LEAN_AND_MEAN')
             $vcpkgManifest = Get-ChildItem $cmakeFile.DirectoryName -Recurse -File -Filter 'vcpkg.json' |
@@ -101,6 +105,10 @@ jobs:
           $bundleDir = Join-Path $dist 'ViceGrid-Windows'
           New-Item -ItemType Directory -Force -Path $bundleDir | Out-Null
           Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $bundleDir 'ViceGrid.exe') -Force
+          $shaderSource = Join-Path $cmakeFile.DirectoryName 'shaders'
+          if (Test-Path $shaderSource) {
+            Copy-Item -LiteralPath $shaderSource -Destination (Join-Path $bundleDir 'shaders') -Recurse -Force
+          }
           Get-ChildItem $exe.DirectoryName -File | Where-Object { $_.Extension -in '.dll','.pdb','.json','.dat' } |
             Copy-Item -Destination $bundleDir -Force
           $bundleZip = Join-Path $dist 'ViceGrid-Windows-Portable.zip'
