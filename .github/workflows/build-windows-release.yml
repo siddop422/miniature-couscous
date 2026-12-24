@@ -1,0 +1,120 @@
+name: Build Windows EXE and publish release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-windows-release.yml'
+      - 'vice_grid_gta_cpp.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Prepare source
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:GITHUB_WORKSPACE 'vice_grid_gta_cpp.zip'
+          if (-not (Test-Path $archive)) {
+            throw "Expected source archive not found: $archive"
+          }
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          New-Item -ItemType Directory -Force -Path $source | Out-Null
+          Expand-Archive -LiteralPath $archive -DestinationPath $source -Force
+          Write-Host "Extracted source tree:"
+          Get-ChildItem $source -Recurse -File | ForEach-Object {
+            Write-Host ($_.FullName.Substring($source.Length + 1))
+          }
+
+      - name: Build game
+        shell: pwsh
+        run: |
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $dist = Join-Path $env:GITHUB_WORKSPACE 'dist'
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+
+          $cmakeFile = Get-ChildItem $source -Recurse -File -Filter 'CMakeLists.txt' |
+            Sort-Object { $_.FullName.Length } | Select-Object -First 1
+          $solution = Get-ChildItem $source -Recurse -File -Include '*.sln','*.slnx' |
+            Sort-Object { $_.FullName.Length } | Select-Object -First 1
+          $project = Get-ChildItem $source -Recurse -File -Filter '*.vcxproj' |
+            Sort-Object { $_.FullName.Length } | Select-Object -First 1
+
+          if ($cmakeFile) {
+            Write-Host "Building CMake project at $($cmakeFile.DirectoryName)"
+            $buildDir = Join-Path $env:GITHUB_WORKSPACE 'build'
+            $configureArgs = @('-S', $cmakeFile.DirectoryName, '-B', $buildDir, '-A', 'x64')
+            $vcpkgManifest = Get-ChildItem $cmakeFile.DirectoryName -Recurse -File -Filter 'vcpkg.json' |
+              Select-Object -First 1
+            if ($vcpkgManifest -and $env:VCPKG_INSTALLATION_ROOT) {
+              $toolchain = Join-Path $env:VCPKG_INSTALLATION_ROOT 'scripts/buildsystems/vcpkg.cmake'
+              $configureArgs += "-DCMAKE_TOOLCHAIN_FILE=$toolchain"
+            }
+            & cmake @configureArgs
+            if ($LASTEXITCODE -ne 0) { throw "CMake configure failed with exit code $LASTEXITCODE" }
+            & cmake --build $buildDir --config Release --parallel
+            if ($LASTEXITCODE -ne 0) { throw "CMake build failed with exit code $LASTEXITCODE" }
+            $exe = Get-ChildItem $buildDir -Recurse -File -Filter '*.exe' |
+              Where-Object { $_.FullName -notmatch '[\\/](CMakeFiles|Testing)[\\/]' -and $_.Name -notmatch '^(cmake|uninstall)' } |
+              Sort-Object Length -Descending | Select-Object -First 1
+          }
+          elseif ($solution) {
+            Write-Host "Building Visual Studio solution $($solution.FullName)"
+            & msbuild $solution.FullName /m /p:Configuration=Release /p:Platform=x64 /p:RestorePackagesConfig=true
+            if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
+            $exe = Get-ChildItem $source -Recurse -File -Filter '*.exe' |
+              Where-Object { $_.FullName -notmatch '[\\/](obj|bin\\Debug|\.vs)[\\/]' -and $_.Name -notmatch 'test' } |
+              Sort-Object Length -Descending | Select-Object -First 1
+          }
+          elseif ($project) {
+            Write-Host "Building Visual C++ project $($project.FullName)"
+            & msbuild $project.FullName /m /p:Configuration=Release /p:Platform=x64
+            if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
+            $exe = Get-ChildItem $source -Recurse -File -Filter '*.exe' |
+              Where-Object { $_.FullName -notmatch '[\\/](obj|bin\\Debug|\.vs)[\\/]' } |
+              Sort-Object Length -Descending | Select-Object -First 1
+          }
+          else {
+            throw "No CMakeLists.txt, Visual Studio solution, or .vcxproj was found. The archive needs a project-specific build configuration."
+          }
+
+          if (-not $exe) {
+            Write-Host "Executable search result:"
+            Get-ChildItem $env:GITHUB_WORKSPACE -Recurse -File -Filter '*.exe' |
+              Select-Object -ExpandProperty FullName
+            throw "Build completed but no game executable was found."
+          }
+
+          $exePath = Join-Path $dist 'ViceGrid.exe'
+          Copy-Item -LiteralPath $exe.FullName -Destination $exePath -Force
+          Write-Host "Selected executable: $($exe.FullName)"
+          Write-Host "Executable size: $((Get-Item $exePath).Length) bytes"
+
+          # Include neighboring runtime DLLs and data files in a portable bundle.
+          $bundleDir = Join-Path $dist 'ViceGrid-Windows'
+          New-Item -ItemType Directory -Force -Path $bundleDir | Out-Null
+          Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $bundleDir 'ViceGrid.exe') -Force
+          Get-ChildItem $exe.DirectoryName -File | Where-Object { $_.Extension -in '.dll','.pdb','.json','.dat' } |
+            Copy-Item -Destination $bundleDir -Force
+          $bundleZip = Join-Path $dist 'ViceGrid-Windows-Portable.zip'
+          Compress-Archive -Path (Join-Path $bundleDir '*') -DestinationPath $bundleZip -Force
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "windows-build-${{ github.run_number }}"
+          gh release create $tag `
+            "$env:GITHUB_WORKSPACE/dist/ViceGrid.exe" `
+            "$env:GITHUB_WORKSPACE/dist/ViceGrid-Windows-Portable.zip" `
+            --repo "${{ github.repository }}" `
+            --title "Vice Grid - Windows Build ${{ github.run_number }}" `
+            --notes "Automated Windows x64 build from commit ${{ github.sha }}. Download the EXE directly or use the portable ZIP if runtime files are needed."
