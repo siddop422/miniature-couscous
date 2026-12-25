@@ -33,6 +33,14 @@ jobs:
             Write-Host ($_.FullName.Substring($source.Length + 1))
           }
 
+      - name: Upload extracted source for debugging
+        uses: actions/upload-artifact@v4
+        with:
+          name: vice-grid-source
+          path: source/
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Build game
         shell: pwsh
         run: |
