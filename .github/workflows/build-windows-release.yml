@@ -28,6 +28,12 @@ jobs:
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           New-Item -ItemType Directory -Force -Path $source | Out-Null
           Expand-Archive -LiteralPath $archive -DestinationPath $source -Force
+          $project = Join-Path $source 'vice_grid_cpp'
+          $patch = Join-Path $env:GITHUB_WORKSPACE 'windows-fix'
+          Copy-Item -LiteralPath (Join-Path $patch 'CMakeLists.txt') -Destination (Join-Path $project 'CMakeLists.txt') -Force
+          Copy-Item -LiteralPath (Join-Path $patch 'src/main.cpp') -Destination (Join-Path $project 'src/main.cpp') -Force
+          Copy-Item -LiteralPath (Join-Path $patch 'src/Shader.cpp') -Destination (Join-Path $project 'src/Shader.cpp') -Force
+          Copy-Item -LiteralPath (Join-Path $patch 'src/EmbeddedShaders.hpp.in') -Destination (Join-Path $project 'src/EmbeddedShaders.hpp.in') -Force
           Write-Host "Extracted source tree:"
           Get-ChildItem $source -Recurse -File | ForEach-Object {
             Write-Host ($_.FullName.Substring($source.Length + 1))
